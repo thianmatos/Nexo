@@ -6,6 +6,24 @@ O Nexo espelha a tela do celular num tablet, celular antigo ou TV Android. Seu t
 
 By @thianmatos
 
+> [!WARNING]
+> # ⚠️ LEIA ANTES DE INSTALAR: o Play Protect pode bloquear o Nexo
+>
+> **Para instalar o Nexo, pode ser necessário desativar o Play Protect temporariamente.** Em alguns aparelhos ele bloqueia a instalação por completo, sem a opção de instalar mesmo assim.
+>
+> **Por quê?** O Nexo usa um serviço de **acessibilidade** para o recurso opcional de **toque do receptor**, que permite tocar no celular a partir da tela grande. Somado à captura de tela e à instalação fora da Play Store, isso faz o Play Protect tratar o app como suspeito.
+>
+> **O toque do receptor é opcional e vem desligado.** A acessibilidade só é ativada se você ligar esse recurso e autorizar o serviço nas configurações do Android.
+>
+> **Como instalar com segurança:**
+>
+> 1. Baixe o APK **somente desta página oficial**: https://github.com/thianmatos/Nexo/releases/latest
+> 2. Desative o Play Protect **só durante a instalação**.
+> 3. Instale o Nexo.
+> 4. **Reative o Play Protect logo em seguida.** Não deixe ele desligado.
+>
+> Se você não se sentir confortável desativando o Play Protect, não instale. Nunca baixe o Nexo de outro site.
+
 ## Para quem é
 
 - Quem tem celular Android simples ou intermediário, sem saída de vídeo por USB-C (Galaxy A, Moto G, Redmi e similares), e um tablet ou celular antigo parado em casa.
@@ -35,7 +53,7 @@ Um app só, dois modos: **Transmitir** no celular e **Receber** no tablet ou TV.
 3. Ligue os dois pelo cabo USB, abra **Receber** no tablet e **Transmitir** no celular, aceitando as permissões que o app explicar na primeira abertura.
 4. Atualizações instalam por cima, sem desinstalar.
 
-Como o Nexo é distribuído fora da Play Store, o Android pode mostrar um aviso de app não verificado na instalação. Confira que o download veio desta página oficial antes de continuar.
+**Atenção ao Play Protect:** como explicado no aviso grande no topo desta página, ele pode bloquear a instalação por causa do serviço de acessibilidade do toque opcional do receptor. Se isso acontecer, desative o Play Protect só para instalar o APK oficial desta página e **reative logo depois de instalar**.
 
 ## Limites honestos
 
