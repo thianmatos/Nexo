@@ -10,6 +10,7 @@ import android.content.pm.Signature;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.text.TextUtils;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
@@ -54,7 +55,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Locale;
 
-/** Nexo v0.17: espelha a tela do celular pro tablet pelo cabo USB
+/** Nexo v0.18: espelha a tela do celular pro tablet pelo cabo USB
  *  (vinculo USB = rede direta), H.264 por hardware, sem buffer.
  *  Visual no exato estilo do Frogg: preto e branco, pilulas, mascote. */
 public class MainActivity extends Activity {
@@ -84,7 +85,7 @@ public class MainActivity extends Activity {
     private boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.17";
+    private static final String APP_VERSION = "0.18";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -291,6 +292,36 @@ public class MainActivity extends Activity {
         chip.setTextColor(selected ? chipSelFg : fg);
     }
 
+    /** Texto explicativo grande recolhido, igual notificacao: mostra o
+     *  comeco (2 linhas) com uma setinha do lado; tocar na setinha ou no
+     *  texto expande pra mostrar tudo, tocar de novo recolhe. */
+    private View collapsibleHelp(String full, int sp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.TOP);
+        final TextView body = text(full, sp, muted, false);
+        body.setMaxLines(2);
+        body.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1f);
+        row.addView(body, bp);
+        final TextView chev = text("\u2304", 20, muted, true);
+        chev.setGravity(Gravity.CENTER);
+        chev.setPadding(dp(10), 0, dp(2), 0);
+        chev.setContentDescription("Mostrar texto todo");
+        row.addView(chev, new LinearLayout.LayoutParams(-2, -2));
+        final boolean[] expanded = {false};
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setOnClickListener(v -> {
+            expanded[0] = !expanded[0];
+            body.setMaxLines(expanded[0] ? Integer.MAX_VALUE : 2);
+            body.setEllipsize(expanded[0] ? null : TextUtils.TruncateAt.END);
+            chev.animate().rotation(expanded[0] ? 180f : 0f).setDuration(180).start();
+            chev.setContentDescription(expanded[0] ? "Recolher texto" : "Mostrar texto todo");
+        });
+        return row;
+    }
+
     private LinearLayout.LayoutParams lp(int w, int h, int mt, int mb) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
         p.setMargins(0, dp(mt), 0, dp(mb));
@@ -343,14 +374,14 @@ public class MainActivity extends Activity {
         txBox.setPadding(dp(18), dp(16), dp(18), dp(16));
         TextView txTitle = text("Neste aparelho (celular)", 16, fg, true);
         txBox.addView(txTitle);
-        TextView txHelp = text("1. Liga o cabo USB no tablet (sem tethering, só o cabo).\n"
+        View txHelp = collapsibleHelp("1. Liga o cabo USB no tablet (sem tethering, só o cabo).\n"
                 + "2. No tablet, abre o Nexo em Receber e deixa esperando.\n"
                 + "3. Toca em Transmitir aqui, aceita capturar a tela e as permissões USB "
                 + "nos dois aparelhos (o celular é o chefe do cabo).\n"
                 + "Os dados vão direto pelo cabo (AOA), sem rede. Wi-Fi só entra se o cabo "
                 + "falhar, e a tela avisa qual transporte está usando. Por padrão o som fica "
                 + "no celular (fone nele é o menor atraso); som e toque do receptor são "
-                + "opcionais abaixo, desligados até você ligar.", 14, muted, false);
+                + "opcionais abaixo, desligados até você ligar.", 14);
         txHelp.setPadding(0, dp(8), 0, dp(12));
         txBox.addView(txHelp);
 
@@ -374,9 +405,9 @@ public class MainActivity extends Activity {
             cp.setMargins(dp(3), 0, dp(3), 0); resRow.addView(c, cp);
         }
         txBox.addView(resRow, lp(-1, -2, 0, 6));
-        TextView qHelp = text("Fresco: 960p, 2,8 Mbps, menos calor. Equilibrado: 1152p, 4 Mbps. "
+        View qHelp = collapsibleHelp("Fresco: 960p, 2,8 Mbps, menos calor. Equilibrado: 1152p, 4 Mbps. "
                 + "Nítido: 1280p, 5 Mbps, como a v0.6. Se esquentar, o bitrate baixa sozinho "
-                + "antes de travar. A escolha fica salva.", 13, muted, false);
+                + "antes de travar. A escolha fica salva.", 13);
         qHelp.setPadding(0, 0, 0, dp(10)); txBox.addView(qHelp);
         res540.setOnClickListener(v -> setQuality(0));
         res720.setOnClickListener(v -> setQuality(1));
@@ -393,9 +424,9 @@ public class MainActivity extends Activity {
             cp.setMargins(dp(3), 0, dp(3), 0); fpsRow.addView(c, cp);
         }
         txBox.addView(fpsRow, lp(-1, -2, 0, 6));
-        TextView fpsHelp = text("60 fps é mais fluido, mas esquenta mais e só aparece se o "
+        View fpsHelp = collapsibleHelp("60 fps é mais fluido, mas esquenta mais e só aparece se o "
                 + "jogo e o celular entregarem; os números no tablet mostram o fps real, "
-                + "não o alvo. 24 fps economiza calor. A escolha fica salva.", 13, muted, false);
+                + "não o alvo. 24 fps economiza calor. A escolha fica salva.", 13);
         fpsHelp.setPadding(0, 0, 0, dp(10)); txBox.addView(fpsHelp);
         fps24.setOnClickListener(v -> setFps(24));
         fps30.setOnClickListener(v -> setFps(30));
@@ -445,12 +476,12 @@ public class MainActivity extends Activity {
             refreshOptionalChips();
             Net.diag("modo TV Wi-Fi: " + (wifiOnlyTv ? "ligado" : "desligado"));
         });
-        TextView optHelp = text("Som no receptor: manda o áudio do jogo pro tablet/TV "
+        View optHelp = collapsibleHelp("Som no receptor: manda o áudio do jogo pro tablet/TV "
                 + "(pede permissão de microfone; alguns jogos bloqueiam a captura do som). "
                 + "Toque do receptor: tocar na tela grande toca aqui (pede ativar o serviço "
                 + "de acessibilidade do Nexo; no receptor, liga “Enviar toque” também). "
                 + "Modo TV: ignora o cabo e procura o receptor no Wi-Fi, pra TV Android "
-                + "com o Nexo em Receber na mesma rede. Tudo desligado por padrão.", 13, muted, false);
+                + "com o Nexo em Receber na mesma rede. Tudo desligado por padrão.", 13);
         optHelp.setPadding(0, dp(10), 0, 0);
         txBox.addView(optHelp);
         refreshOptionalChips();
@@ -462,12 +493,12 @@ public class MainActivity extends Activity {
         rxBox.setBackground(rounded(cardBg, 24));
         rxBox.setPadding(dp(18), dp(16), dp(18), dp(16));
         rxBox.addView(text("Neste aparelho (tablet)", 16, fg, true));
-        TextView rxHelp = text("Liga o cabo no celular e toca em Receber aqui. Depois toca em "
+        View rxHelp = collapsibleHelp("Liga o cabo no celular e toca em Receber aqui. Depois toca em "
                 + "Transmitir no celular: ele coloca este tablet em modo acessório pelo cabo. "
                 + "Aceita a permissão USB se aparecer. A imagem abre em tela cheia e os "
                 + "números mostram o transporte (cabo ou Wi-Fi). Toca na tela pra esconder todo o HUD, toca de novo pra mostrar. "
                 + "Numa TV Android: instala este mesmo Nexo, abre em Receber na mesma rede Wi-Fi "
-                + "e no celular liga “Modo TV” em Transmitir (TV não vira acessório USB, então é Wi-Fi).", 14, muted, false);
+                + "e no celular liga “Modo TV” em Transmitir (TV não vira acessório USB, então é Wi-Fi).", 14);
         rxHelp.setPadding(0, dp(8), 0, 0);
         rxBox.addView(rxHelp);
         TextView aspectTitle = text("Proporção da imagem", 15, fg, true);
@@ -486,9 +517,9 @@ public class MainActivity extends Activity {
             aspectRow.addView(chip, cp);
         }
         rxBox.addView(aspectRow);
-        TextView aspectHelp = text("Esticar preenche distorcendo. Original mantém a proporção "
+        View aspectHelp = collapsibleHelp("Esticar preenche distorcendo. Original mantém a proporção "
                 + "do celular com faixas pretas. Cortar 16:9 preenche cortando as bordas, "
-                + "sem distorcer. A escolha fica salva.", 13, muted, false);
+                + "sem distorcer. A escolha fica salva.", 13);
         aspectHelp.setPadding(0, dp(8), 0, 0);
         rxBox.addView(aspectHelp);
         aspectStretch.setOnClickListener(v -> setAspectMode(0));
@@ -504,10 +535,10 @@ public class MainActivity extends Activity {
             refreshOptionalChips();
             Net.diag("enviar toque do receptor: " + (touchSend ? "ligado" : "desligado"));
         });
-        TextView touchHelp = text("Enviar toque: tocar/arrastar nesta tela toca no celular "
+        View touchHelp = collapsibleHelp("Enviar toque: tocar/arrastar nesta tela toca no celular "
                 + "(precisa do “Toque do receptor” ligado no celular e do serviço de "
                 + "acessibilidade ativo lá). Com isso ligado, dois dedos mostram/escondem o HUD. "
-                + "Desligado por padrão.", 13, muted, false);
+                + "Desligado por padrão.", 13);
         touchHelp.setPadding(0, dp(8), 0, 0);
         rxBox.addView(touchHelp);
         refreshOptionalChips();
@@ -538,8 +569,8 @@ public class MainActivity extends Activity {
             cp.setMargins(dp(3), 0, dp(3), 0); themeRow.addView(c, cp);
         }
         root.addView(themeRow, lp(-1, -2, 0, 0));
-        TextView themeHelp = text("Sistema segue o modo do celular. Claro e Escuro forçam o visual "
-                + "do Nexo.", 13, muted, false);
+        View themeHelp = collapsibleHelp("Sistema segue o modo do celular. Claro e Escuro forçam o visual "
+                + "do Nexo.", 13);
         themeHelp.setPadding(0, dp(10), 0, 0);
         root.addView(themeHelp, lp(-1, -2, 0, 0));
         themeSystem.setOnClickListener(v -> setThemeMode(0));
