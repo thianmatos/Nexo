@@ -55,7 +55,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Locale;
 
-/** Nexo v0.18: espelha a tela do celular pro tablet pelo cabo USB
+/** Nexo v0.19: espelha a tela do celular pro tablet pelo cabo USB
  *  (vinculo USB = rede direta), H.264 por hardware, sem buffer.
  *  Visual no exato estilo do Frogg: preto e branco, pilulas, mascote. */
 public class MainActivity extends Activity {
@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
     private boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.18";
+    private static final String APP_VERSION = "0.19";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -746,15 +746,27 @@ public class MainActivity extends Activity {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
             return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
-        } catch (Exception e) { return 17; }
+        } catch (Exception e) { return 19; }
     }
     private java.util.Set<String> signatureDigests(PackageInfo pi) {
         java.util.Set<String> out = new java.util.HashSet<>();
         try {
-            Signature[] sigs;
-            if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null)
-                sigs = pi.signingInfo.getApkContentsSigners();
-            else sigs = pi.signatures;
+            Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
+                // Assinante unico: getApkContentsSigners() pode voltar
+                // vazio/null (a doc manda usar o historico nesse caso;
+                // mesmo tratamento do AssinaturaOficial do NV-CAT).
+                // Sem isso a v0.17 acusava "assinatura diferente" num
+                // APK legitimo com a mesma chave (falso positivo).
+                sigs = pi.signingInfo.hasMultipleSigners()
+                        ? pi.signingInfo.getApkContentsSigners()
+                        : pi.signingInfo.getSigningCertificateHistory();
+                if (sigs == null || sigs.length == 0)
+                    sigs = pi.signingInfo.getApkContentsSigners();
+                if (sigs == null || sigs.length == 0)
+                    sigs = pi.signingInfo.getSigningCertificateHistory();
+            }
+            if (sigs == null || sigs.length == 0) sigs = pi.signatures;
             if (sigs != null) for (Signature sig : sigs) {
                 byte[] d = java.security.MessageDigest.getInstance("SHA-256")
                         .digest(sig.toByteArray());
@@ -771,8 +783,12 @@ public class MainActivity extends Activity {
     private String validateUpdateApk(File f) {
         try {
             if (f == null || !f.exists() || f.length() == 0) return "arquivo vazio";
+            // Os dois flags juntos: em algumas versoes do Android,
+            // getPackageArchiveInfo so popula signingInfo se
+            // GET_SIGNATURES tambem for passado.
             int flags = Build.VERSION.SDK_INT >= 28
                     ? PackageManager.GET_SIGNING_CERTIFICATES
+                            | PackageManager.GET_SIGNATURES
                     : PackageManager.GET_SIGNATURES;
             PackageInfo cand = getPackageManager().getPackageArchiveInfo(f.getAbsolutePath(), flags);
             if (cand == null) return "APK inválido";
@@ -783,6 +799,9 @@ public class MainActivity extends Activity {
                 return "versão igual ou anterior";
             PackageInfo cur = getPackageManager().getPackageInfo(getPackageName(), flags);
             java.util.Set<String> a = signatureDigests(cur), b = signatureDigests(cand);
+            Net.diag("atualizacao: assinaturas instalada=" + a.size()
+                    + " candidata=" + b.size()
+                    + " iguais=" + a.equals(b));
             if (a.isEmpty() || b.isEmpty() || !a.equals(b)) return "assinatura diferente";
             return null;
         } catch (Exception e) { return "não deu pra conferir o APK"; }
