@@ -10,6 +10,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 
 // Aviso de fim de atualizacao: "Atualizacao concluida" quando a
@@ -31,7 +34,15 @@ import android.os.Build;
 final class UpdateNotify {
     private UpdateNotify() {}
 
-    private static final String CHANNEL_ID = "atualizacoes";
+    // Canal versionado: canais sao imutaveis depois de criados, entao
+    // o canal antigo "atualizacoes" (IMPORTANCE_DEFAULT, criado pela
+    // v0.30) nunca viraria heads-up so mudando o codigo. O id novo
+    // nasce com IMPORTANCE_HIGH: o aviso flutua no topo da tela como
+    // o do sistema, alem de ficar na cortina de notificacoes.
+    // Sem fullScreenIntent: aquilo e para chamada/alarme, exige
+    // permissao propria e tomaria a tela toda por um aviso de update.
+    private static final String CHANNEL_ID = "atualizacoes_v2";
+    private static final String OLD_CHANNEL_ID = "atualizacoes";
     private static final int NOTIF_ID = 3001;
     // Janela anti-duplicado do aviso de falha quando nao ha id de
     // tentativa (ex.: cancelamento vindo de versao antiga).
@@ -245,9 +256,31 @@ final class UpdateNotify {
         NotificationManager nm = (NotificationManager)
                 ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+        // Remove o canal antigo (importancia padrao) para nao deixar
+        // duas entradas "Atualizacoes" nas configuracoes do sistema.
+        try { nm.deleteNotificationChannel(OLD_CHANNEL_ID); }
+        catch (Exception ignored) {}
         NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "Atualizações", NotificationManager.IMPORTANCE_DEFAULT);
+                CHANNEL_ID, "Atualizações",
+                NotificationManager.IMPORTANCE_HIGH);
         channel.setDescription("Avisos de atualização do Nexo");
+        // Heads-up de verdade: importancia alta + som/vibracao no
+        // canal. So importancia alta sem som pode nao flutuar em
+        // alguns aparelhos. O usuario continua podendo baixar o
+        // nivel ou silenciar o canal nas configuracoes; nesse caso
+        // o Android nao flutua e nao ha como o app forcar.
+        Uri sound = RingtoneManager.getDefaultUri(
+                RingtoneManager.TYPE_NOTIFICATION);
+        if (sound != null) {
+            channel.setSound(sound, new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build());
+        }
+        channel.enableVibration(true);
+        channel.setVibrationPattern(new long[]{0, 200, 100, 200});
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        channel.setShowBadge(true);
         nm.createNotificationChannel(channel);
 
         Intent open = new Intent(ctx, MainActivity.class);
@@ -265,6 +298,9 @@ final class UpdateNotify {
                 .setContentIntent(pending)
                 .setAutoCancel(true)
                 .setCategory(Notification.CATEGORY_STATUS)
+                .setPriority(Notification.PRIORITY_HIGH)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setShowWhen(true)
                 .build();
         nm.notify(NOTIF_ID, n);
     }
