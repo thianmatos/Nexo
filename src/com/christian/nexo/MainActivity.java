@@ -55,7 +55,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Locale;
 
-/** Nexo v0.20: espelha a tela do celular pro tablet pelo cabo USB
+/** Nexo v0.21: espelha a tela do celular pro tablet pelo cabo USB
  *  (vinculo USB = rede direta), H.264 por hardware, sem buffer.
  *  Visual no exato estilo do Frogg: preto e branco, pilulas, mascote. */
 public class MainActivity extends Activity {
@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
     private boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.20";
+    private static final String APP_VERSION = "0.21";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -292,12 +292,70 @@ public class MainActivity extends Activity {
         chip.setTextColor(selected ? chipSelFg : fg);
     }
 
+    /** Setinha desenhada (icone de verdade, nao caractere de texto):
+     *  dois tracos arredondados pequenos, no cinza dos textos de apoio.
+     *  Gira 180 graus ao expandir. Area de toque continua 34dp. */
+    private View chevronIcon() {
+        final int color = muted;
+        View icon = new View(this) {
+            private final android.graphics.Paint paint = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            private final android.graphics.Path path = new android.graphics.Path();
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                super.onDraw(canvas);
+                float cx = getWidth() / 2f;
+                float cy = getHeight() / 2f;
+                float halfW = dp(6);   // icone pequeno: 12dp de largura
+                float halfH = dp(4);
+                paint.setColor(color);
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2));
+                paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+                path.reset();
+                path.moveTo(cx - halfW, cy - halfH);
+                path.lineTo(cx, cy + halfH);
+                path.lineTo(cx + halfW, cy - halfH);
+                canvas.drawPath(path, paint);
+            }
+        };
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return icon;
+    }
+
+    /** Altura verdadeira do texto medido pelo layout interno, incluindo
+     *  descida da ultima linha e respiro inferior. Sem isso, no A06 o
+     *  TextView com maxLines/ellipsize media ~meia linha a menos e a
+     *  segunda linha (recolhido) e a ultima (expandido) saiam cortadas. */
+    private void fitCollapsibleHeight(final TextView body) {
+        // Espera a passagem de layout terminar: medir antes dela leria o
+        // layout antigo (recolhido) e fixaria a altura errada no expandido.
+        final android.view.ViewTreeObserver observer = body.getViewTreeObserver();
+        if (!observer.isAlive()) { body.post(() -> fitCollapsibleHeight(body)); return; }
+        observer.addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                android.view.ViewTreeObserver obs = body.getViewTreeObserver();
+                if (obs.isAlive()) obs.removeOnGlobalLayoutListener(this);
+                android.text.Layout layout = body.getLayout();
+                if (layout == null || body.getWidth() <= 0) return;
+                int desired = layout.getHeight()
+                        + body.getPaddingTop() + body.getPaddingBottom() + dp(2);
+                android.view.ViewGroup.LayoutParams lp = body.getLayoutParams();
+                if (lp != null && lp.height != desired) {
+                    lp.height = desired;
+                    body.setLayoutParams(lp);
+                    body.requestLayout();
+                }
+            }
+        });
+        body.requestLayout();
+    }
+
     /** Texto explicativo grande recolhido, igual notificacao: comeca
-     *  recolhido em 2 linhas, com setinha pra baixo do lado. Tocar expande
-     *  o texto inteiro sem cortar a ultima linha; tocar de novo recolhe.
-     *  Nao depende so de maxLines: troca tambem o texto exibido e forca
-     *  nova medicao da linha e do pai (no A06 a altura antiga ficava
-     *  presa e a ultima linha aparecia cortada/sobreposta). */
+     *  recolhido em 2 linhas com reticencias, setinha desenhada do lado.
+     *  Tocar expande o texto inteiro; tocar de novo recolhe. A altura e
+     *  sempre a do texto medido (fitCollapsibleHeight), nunca a que o
+     *  maxLines sozinho devolve, que cortava meia linha no A06. */
     private View collapsibleHelp(final String full, int sp) {
         final LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -305,57 +363,58 @@ public class MainActivity extends Activity {
         row.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         row.setPadding(0, dp(2), 0, dp(2));
 
-        // Previa curta de verdade: no maximo as 2 primeiras linhas logicas
-        // ou ~110 caracteres, sempre com reticencias se houver mais texto.
-        String preview = full;
-        int firstBreak = full.indexOf('\n');
-        int secondBreak = firstBreak >= 0 ? full.indexOf('\n', firstBreak + 1) : -1;
-        if (secondBreak > 0) preview = full.substring(0, secondBreak) + " \u2026";
-        else if (full.length() > 110) preview = full.substring(0, 110).trim() + " \u2026";
-        final String collapsedText = preview;
-
-        final TextView body = text(collapsedText, sp, muted, false);
+        final TextView body = text(full, sp, muted, false);
         body.setSingleLine(false);
         body.setMaxLines(2);
         body.setEllipsize(TextUtils.TruncateAt.END);
         body.setIncludeFontPadding(true);
-        body.setLineSpacing(0f, 1.08f);
+        // Sem multiplicador de espacamento: ele entrava na conta errada
+        // de altura no aparelho e ajudava a cortar a ultima linha.
+        body.setLineSpacing(0f, 1.0f);
         body.setGravity(Gravity.TOP | Gravity.START);
+        body.setPadding(0, 0, 0, dp(4));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1f);
         bp.setMargins(0, 0, dp(4), 0);
         row.addView(body, bp);
 
-        final TextView chev = text("\u2228", 18, muted, true); // setinha pra baixo
-        chev.setGravity(Gravity.CENTER);
-        chev.setIncludeFontPadding(true);
-        chev.setContentDescription("Mostrar texto todo");
+        final View chev = chevronIcon();
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(34), dp(34));
         row.addView(chev, cp);
+
+        // Largura mudou (girar, tema, fonte): remede com a nova largura.
+        final int[] lastWidth = {0};
+        body.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+            int w = r - l;
+            if (w > 0 && w != lastWidth[0]) {
+                lastWidth[0] = w;
+                fitCollapsibleHeight(body);
+            }
+        });
+        fitCollapsibleHeight(body);
 
         final boolean[] expanded = {false};
         row.setFocusable(true);
         row.setClickable(true);
+        row.setContentDescription("Mostrar texto todo");
         row.setOnClickListener(v -> {
             expanded[0] = !expanded[0];
             if (expanded[0]) {
                 body.setEllipsize(null);
                 body.setMaxLines(Integer.MAX_VALUE);
-                body.setText(full);
-                chev.setText("\u2227"); // setinha pra cima
-                chev.setContentDescription("Recolher texto");
+                row.setContentDescription("Recolher texto");
             } else {
-                body.setText(collapsedText);
                 body.setMaxLines(2);
                 body.setEllipsize(TextUtils.TruncateAt.END);
-                chev.setText("\u2228");
-                chev.setContentDescription("Mostrar texto todo");
+                row.setContentDescription("Mostrar texto todo");
             }
-            // Forca remedicao completa: sem isso o pai mantem a altura
-            // antiga e corta/sobrepoe a ultima linha expandida.
+            chev.animate().rotation(expanded[0] ? 180f : 0f).setDuration(180).start();
+            // Volta pra altura livre, remede o texto novo e fixa a altura
+            // verdadeira: nada de ultima linha cortada ou sobreposta.
+            android.view.ViewGroup.LayoutParams lp = body.getLayoutParams();
+            if (lp != null) lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
             body.requestLayout();
             row.requestLayout();
-            if (row.getParent() instanceof View) ((View) row.getParent()).requestLayout();
-            row.invalidate();
+            fitCollapsibleHeight(body);
         });
         return row;
     }
