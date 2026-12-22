@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
     private boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.22";
+    private static final String APP_VERSION = "0.23";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -235,11 +235,12 @@ public class MainActivity extends Activity {
         np.setMargins(0, dp(6), 0, 0);
         col.addView(nome, np);
 
-        TextView credit = text("By @thianmatos", 13, muted, false);
-        credit.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2);
+        ImageView credit = new ImageView(this);
+        credit.setImageResource(dark ? R.drawable.logo_thianmatos_escuro : R.drawable.logo_thianmatos_claro);
+        credit.setAdjustViewBounds(true);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(92), FrameLayout.LayoutParams.WRAP_CONTENT);
         cp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        cp.setMargins(0, 0, 0, dp(28));
+        cp.setMargins(0, 0, 0, dp(24));
         frame.addView(credit, cp);
 
         mascot.setAlpha(0f); mascot.setScaleX(0.82f); mascot.setScaleY(0.82f);
