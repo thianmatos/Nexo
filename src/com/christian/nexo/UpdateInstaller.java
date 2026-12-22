@@ -64,6 +64,7 @@ public final class UpdateInstaller {
             installing = true;
             app.getSharedPreferences("nexo", Context.MODE_PRIVATE).edit()
                     .putLong("update_install_last_attempt", now).apply();
+            UpdateNotify.markInstallStarting(app);
         }
         new Thread(new Runnable() {
             @Override public void run() {
@@ -92,6 +93,10 @@ public final class UpdateInstaller {
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                     if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
                     PendingIntent pending = PendingIntent.getBroadcast(app, id, intent, flags);
+                    // Marca a versao que esta entrando ANTES do commit:
+                    // o processo pode morrer na substituicao e a
+                    // versao nova reconhece a chegada por esta marca.
+                    UpdateNotify.markInstallTarget(app, apk);
                     session.commit(pending.getIntentSender());
                 } catch (final Exception e) {
                     try { if (session != null) session.abandon(); } catch (Exception ignored) {}
@@ -103,8 +108,14 @@ public final class UpdateInstaller {
         }, "update-install").start();
     }
 
-    static void fail(Context ctx, String msg) {
+    static void fail(Context ctx, String msg) { fail(ctx, msg, false); }
+
+    static void fail(Context ctx, String msg, boolean cancelled) {
         clearInstalling();
+        // Avisa "Atualizacao mal sucedida" uma vez por tentativa e
+        // limpa a marca de sucesso pendente; o APK pendente continua
+        // guardado para tentar de novo pelo botao.
+        UpdateNotify.notifyFailure(ctx, cancelled);
         abandonOwnSessions(ctx);
         try {
             ctx.getSharedPreferences("nexo", Context.MODE_PRIVATE).edit()
@@ -119,34 +130,3 @@ public final class UpdateInstaller {
     }
 }
 
-class UpdateInstallReceiver extends BroadcastReceiver {
-    @Override public void onReceive(Context ctx, Intent intent) {
-        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS,
-                PackageInstaller.STATUS_FAILURE);
-        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            Intent confirm = (Intent) intent.getParcelableExtra(Intent.EXTRA_INTENT);
-            if (confirm != null) {
-                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                try { ctx.startActivity(confirm); return; }
-                catch (Exception ignored) {}
-            }
-            UpdateInstaller.fail(ctx, "O Android não abriu a confirmação de instalação. "
-                    + "A atualização continua baixada: toque em Instalar atualização pra tentar de novo.");
-            return;
-        }
-        if (status == PackageInstaller.STATUS_SUCCESS) {
-            UpdateInstaller.clearInstalling();
-            ctx.getSharedPreferences("nexo", Context.MODE_PRIVATE).edit()
-                    .remove("update_pending_version").remove("update_pending_name")
-                    .remove("update_pending_url").remove("update_install_error").apply();
-            return;
-        }
-        String detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-        String msg = status == PackageInstaller.STATUS_FAILURE_ABORTED
-                ? "Instalação cancelada. A atualização continua baixada: toque em Instalar atualização quando quiser."
-                : "Não foi possível instalar a atualização"
-                        + (detail == null || detail.isEmpty() ? "" : " (" + detail + ")")
-                        + ". Ela continua baixada: toque em Instalar atualização pra tentar de novo.";
-        UpdateInstaller.fail(ctx, msg);
-    }
-}

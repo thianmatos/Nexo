@@ -8,7 +8,11 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.graphics.drawable.GradientDrawable;
@@ -86,7 +90,7 @@ public class MainActivity extends Activity {
     private static boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private String APP_VERSION = "0.26";
+    private String APP_VERSION = "0.30";
     // Teto absoluto do APK de atualizacao (o Nexo tem ~1 MB).
     private static final long MAX_UPDATE_BYTES = 5L * 1024 * 1024;
     private static final String UPDATE_API =
@@ -140,6 +144,9 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         try { APP_VERSION = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
         catch (Exception ignored) {}
+        // Antes de qualquer limpeza de pendentes: se esta abertura e
+        // a primeira depois de uma atualizacao, avisa uma vez so.
+        UpdateNotify.checkOnLaunch(this);
         Net.initDiag(this);
         cleanupUpdateCache();
         aspectMode = getSharedPreferences("nexo", MODE_PRIVATE).getInt("aspect", 1);
@@ -170,6 +177,15 @@ public class MainActivity extends Activity {
         if (startBtn != null) startBtn.requestFocus();
         handleAccessoryIntent(getIntent());
         handler.postDelayed(this::refreshSenderState, 600);
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 7)
+            UpdateNotify.onNotificationPermissionResult(this,
+                    grantResults.length > 0
+                            && grantResults[0] == PackageManager.PERMISSION_GRANTED);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -225,26 +241,36 @@ public class MainActivity extends Activity {
         col.setGravity(Gravity.CENTER);
         frame.addView(col, new FrameLayout.LayoutParams(-1, -1));
 
-        ImageView mascot = new ImageView(this);
-        mascot.setImageResource(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro);
-        mascot.setAdjustViewBounds(true);
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(200), dp(200));
+        // Tamanho visual normal, igual ao celular. Em paisagem baixa,
+        // encolhe so o necessario para nao sobrepor o logo de baixo;
+        // nunca cresce em tablet/TV. Quem se adapta a tela e a
+        // resolucao do PNG (artImage), nao o tamanho na tela.
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float widthDp = dm.widthPixels / dm.density;
+        float heightDp = dm.heightPixels / dm.density;
+        float fit = Math.min(1f, Math.min((widthDp - 48f) / 200f,
+                (heightDp - 32f) / 395f));
+        fit = Math.max(0.55f, fit);
+        int splashMascotDp = Math.round(artDp(200, 200) * fit);
+        ImageView mascot = artImage(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro,
+                splashMascotDp, splashMascotDp);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(splashMascotDp), dp(splashMascotDp));
         mp.gravity = Gravity.CENTER_HORIZONTAL;
         col.addView(mascot, mp);
 
-        ImageView nome = new ImageView(this);
-        nome.setImageResource(dark ? R.drawable.nome_escuro : R.drawable.nome_claro);
-        nome.setAdjustViewBounds(true);
+        int splashNomeDp = Math.round(artDp(150, 150) * fit);
+        ImageView nome = artImage(dark ? R.drawable.nome_escuro : R.drawable.nome_claro,
+                splashNomeDp, 0);
         // Nome menor que o mascote, como pedido.
-        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(dp(splashNomeDp), LinearLayout.LayoutParams.WRAP_CONTENT);
         np.gravity = Gravity.CENTER_HORIZONTAL;
         np.setMargins(0, dp(6), 0, 0);
         col.addView(nome, np);
 
-        ImageView credit = new ImageView(this);
-        credit.setImageResource(dark ? R.drawable.logo_thianmatos_escuro : R.drawable.logo_thianmatos_claro);
-        credit.setAdjustViewBounds(true);
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(92), FrameLayout.LayoutParams.WRAP_CONTENT);
+        int creditDp = Math.round(artDp(92, 92) * fit);
+        ImageView credit = artImage(dark ? R.drawable.logo_thianmatos_escuro : R.drawable.logo_thianmatos_claro,
+                creditDp, 0);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(creditDp), FrameLayout.LayoutParams.WRAP_CONTENT);
         cp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         cp.setMargins(0, 0, 0, dp(24));
         frame.addView(credit, cp);
@@ -262,6 +288,60 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    /** Arte exata do Christian, reamostrada para os pixels reais da tela.
+     *  Os PNGs ficam em drawable-nodpi para o Android nao aplicar uma
+     *  escala de densidade generica; aqui decodificamos sem escala e
+     *  reduzimos em etapas (ou ampliamos com filtro) ate o tamanho final
+     *  em pixels deste aparelho (celular, tablet ou TV). Isso evita o
+     *  serrilhado de deixar o ImageView/GPU esticar a imagem original. */
+    private ImageView artImage(int resId, int widthDp, int heightDp) {
+        ImageView iv = new ImageView(this);
+        iv.setAdjustViewBounds(true);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int targetW = Math.max(1, dp(widthDp));
+        int targetH = heightDp > 0 ? Math.max(1, dp(heightDp)) : 0;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inScaled = false;
+            Bitmap src = BitmapFactory.decodeResource(getResources(), resId, opts);
+            if (src == null) { iv.setImageResource(resId); return iv; }
+            float ratio = Math.min((float) targetW / src.getWidth(),
+                    targetH > 0 ? (float) targetH / src.getHeight()
+                            : (float) targetW / src.getWidth());
+            int outW = Math.max(1, Math.round(src.getWidth() * ratio));
+            int outH = Math.max(1, Math.round(src.getHeight() * ratio));
+            Bitmap cur = src;
+            // Reducao em etapas: cada passo no maximo metade, com filtro.
+            while (cur.getWidth() > outW * 2 || cur.getHeight() > outH * 2) {
+                int nextW = Math.max(outW, cur.getWidth() / 2);
+                int nextH = Math.max(outH, cur.getHeight() / 2);
+                Bitmap next = Bitmap.createScaledBitmap(cur, nextW, nextH, true);
+                if (cur != src) cur.recycle();
+                cur = next;
+            }
+            Bitmap scaled = (cur.getWidth() == outW && cur.getHeight() == outH)
+                    ? cur : Bitmap.createScaledBitmap(cur, outW, outH, true);
+            if (scaled != cur && cur != src) cur.recycle();
+            scaled.setDensity(getResources().getDisplayMetrics().densityDpi);
+            BitmapDrawable drawable = new BitmapDrawable(getResources(), scaled);
+            drawable.setFilterBitmap(true);
+            drawable.setAntiAlias(true);
+            drawable.getPaint().setFlags(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+            iv.setImageDrawable(drawable);
+        } catch (Exception e) {
+            iv.setImageResource(resId);
+        }
+        return iv;
+    }
+
+    /** Tamanho visual normal e fixo em dp, igual em celular, tablet
+     *  e TV (pedido do Christian apos a v0.28 estourar no tablet).
+     *  O que muda por aparelho e so a resolucao em pixels do PNG,
+     *  reamostrada em artImage() conforme a densidade da tela. */
+    private int artDp(int phoneDp, int maxDp) {
+        return Math.min(phoneDp, maxDp);
+    }
 
     private GradientDrawable rounded(int color, int radiusDp) {
         GradientDrawable g = new GradientDrawable();
@@ -490,15 +570,15 @@ public class MainActivity extends Activity {
         root.setPadding(dp(24), dp(28), dp(24), dp(28));
         scroll.addView(root);
 
-        ImageView mascot = new ImageView(this);
-        mascot.setImageResource(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro);
-        mascot.setAdjustViewBounds(true);
-        root.addView(mascot, new LinearLayout.LayoutParams(dp(150), dp(150)));
+        int homeMascotDp = artDp(150, 205);
+        ImageView mascot = artImage(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro,
+                homeMascotDp, homeMascotDp);
+        root.addView(mascot, new LinearLayout.LayoutParams(dp(homeMascotDp), dp(homeMascotDp)));
 
-        ImageView nome = new ImageView(this);
-        nome.setImageResource(dark ? R.drawable.nome_escuro : R.drawable.nome_claro);
-        nome.setAdjustViewBounds(true);
-        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(dp(120), -2);
+        int homeNomeDp = artDp(120, 164);
+        ImageView nome = artImage(dark ? R.drawable.nome_escuro : R.drawable.nome_claro,
+                homeNomeDp, 0);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(dp(homeNomeDp), -2);
         np.setMargins(0, dp(2), 0, dp(4));
         root.addView(nome, np);
 
@@ -805,10 +885,10 @@ public class MainActivity extends Activity {
         cp.setMargins(dp(18), dp(24), dp(18), dp(24));
         overlay.addView(card, cp);
 
-        ImageView mascot = new ImageView(this);
-        mascot.setImageResource(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro);
-        mascot.setAdjustViewBounds(true);
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(92), dp(92));
+        int dialogMascotDp = artDp(92, 126);
+        ImageView mascot = artImage(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro,
+                dialogMascotDp, dialogMascotDp);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(dialogMascotDp), dp(dialogMascotDp));
         mp.gravity = Gravity.CENTER_HORIZONTAL;
         card.addView(mascot, mp);
         TextView title = text("Antes de começar", 24, fg, true);
@@ -1047,6 +1127,8 @@ public class MainActivity extends Activity {
     private void startUpdateDownload(String ver, long expectedSize, String url, String assetName) {
         if (downloadingUpdate) return;
         if (url == null || !url.startsWith("https://")) {
+            UpdateNotify.markDownloadStarting(this, ver);
+            UpdateNotify.notifyFailure(this, false);
             Toast.makeText(this, "A atualização foi encontrada, mas sem download oficial seguro.", Toast.LENGTH_LONG).show();
             return;
         }
@@ -1055,10 +1137,13 @@ public class MainActivity extends Activity {
         final long cap = expectedSize > 0
                 ? Math.min(expectedSize, MAX_UPDATE_BYTES) : MAX_UPDATE_BYTES;
         if (expectedSize > MAX_UPDATE_BYTES) {
+            UpdateNotify.markDownloadStarting(this, ver);
+            UpdateNotify.notifyFailure(this, false);
             Toast.makeText(this, "A atualização anunciada é maior que o tamanho esperado do Nexo e foi recusada por segurança.", Toast.LENGTH_LONG).show();
             return;
         }
         downloadingUpdate = true;
+        UpdateNotify.markDownloadStarting(this, ver);
         setUpdateButton("Baixando atualização…", false);
         final String name = "Nexo.v" + ver + ".apk";
         final FrameLayout overlay = new FrameLayout(this);
@@ -1071,10 +1156,10 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-1,-2);
         cp.gravity = Gravity.CENTER; cp.setMargins(dp(22),dp(24),dp(22),dp(24));
         overlay.addView(card, cp);
-        ImageView mascot = new ImageView(this);
-        mascot.setImageResource(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro);
-        mascot.setAdjustViewBounds(true);
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(92),dp(92));
+        int dialogMascotDp = artDp(92, 126);
+        ImageView mascot = artImage(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro,
+                dialogMascotDp, dialogMascotDp);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(dialogMascotDp),dp(dialogMascotDp));
         mp.gravity = Gravity.CENTER_HORIZONTAL; card.addView(mascot, mp);
         TextView title = text("Baixando atualização…", 22, fg, true);
         title.setGravity(Gravity.CENTER); title.setPadding(0,dp(10),0,dp(6)); card.addView(title);
@@ -1138,6 +1223,9 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 if (tmp != null) try { tmp.delete(); } catch (Exception ignored) {}
+                // Download ou conferencia (assinatura/versao/tamanho)
+                // falhou: avisa uma vez, sem tocar no pendente antigo.
+                UpdateNotify.notifyFailure(this, false);
                 Net.diag("atualizacao: download falhou " + e);
                 handler.post(() -> {
                     downloadingUpdate = false;
@@ -1260,10 +1348,10 @@ public class MainActivity extends Activity {
         cp.setMargins(dp(22), dp(24), dp(22), dp(24));
         overlay.addView(card, cp);
 
-        ImageView mascot = new ImageView(this);
-        mascot.setImageResource(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro);
-        mascot.setAdjustViewBounds(true);
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(92), dp(92));
+        int dialogMascotDp = artDp(92, 126);
+        ImageView mascot = artImage(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro,
+                dialogMascotDp, dialogMascotDp);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(dialogMascotDp), dp(dialogMascotDp));
         mp.gravity = Gravity.CENTER_HORIZONTAL;
         card.addView(mascot, mp);
         TextView title = text("Atualização disponível", 24, fg, true);
