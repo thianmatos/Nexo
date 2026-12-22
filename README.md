@@ -25,7 +25,8 @@ Um app só, dois modos: **Transmitir** no celular e **Receber** no tablet ou TV.
 - **Aviso de bateria baixa** dos dois lados, com faixa na tela grande.
 - **Reconexão automática** quando o cabo volta.
 - Opcionais, desligados por padrão: **som no receptor** e **toque do receptor** tocando no celular.
-- Botão **Buscar atualizações** no app, que avisa quando há versão nova e mostra o que ela traz.
+- Tema **Sistema / Claro / Escuro**, igual ao Frogg, com a escolha salva.
+- Botão **Buscar atualizações** no app, embaixo da assinatura, que avisa quando há versão nova e mostra o que ela traz.
 
 ## Instalação
 

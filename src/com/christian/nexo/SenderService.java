@@ -516,7 +516,7 @@ public class SenderService extends Service {
         try { android.os.Process.setThreadPriority(-8); } catch (Exception ignored) {} // URGENT_DISPLAY
         try {
             Net.lastDiag = "";
-            Net.diag("Nexo v0.15 transmissor (celular = host do cabo) modo=" + qualityMode + " fpsAlvo=" + fps);
+            Net.diag("Nexo v0.16 transmissor (celular = host do cabo) modo=" + qualityMode + " fpsAlvo=" + fps);
             Net.diag("minhas interfaces:\n" + Net.describe());
             Net.diag(Aoa.describe(this));
 

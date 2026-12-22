@@ -138,7 +138,7 @@ final class Aoa {
                         continue;
                     }
                     String[] strings = {"thianmatos", "Nexo", "Espelhamento pelo cabo",
-                            "0.15", "https://github.com/thianmatos", "nexo1"};
+                            "0.16", "https://github.com/thianmatos", "nexo1"};
                     for (int i = 0; i < strings.length; i++) {
                         byte[] str = (strings[i] + "\0").getBytes("UTF-8");
                         int sr = conn.controlTransfer(0x40, 52, 0, i, str, str.length, 2000);

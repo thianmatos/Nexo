@@ -48,7 +48,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Locale;
 
-/** Nexo v0.15: espelha a tela do celular pro tablet pelo cabo USB
+/** Nexo v0.16: espelha a tela do celular pro tablet pelo cabo USB
  *  (vinculo USB = rede direta), H.264 por hardware, sem buffer.
  *  Visual no exato estilo do Frogg: preto e branco, pilulas, mascote. */
 public class MainActivity extends Activity {
@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private static boolean splashShown = false;
 
     private boolean dark;
+    private int themeMode = 0; // 0 sistema, 1 claro, 2 escuro (salvo, igual Frogg)
     private int bg, fg, muted, cardBg, chipSelBg, chipSelFg;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -72,8 +73,9 @@ public class MainActivity extends Activity {
 
     private TextView statusView, statsView, modeTx, modeRx, res720, res540, resNitido, blackChip, startBtn;
     private TextView updateBtn;
+    private TextView themeSystem, themeLight, themeDark;
     private boolean checkingUpdate = false;
-    private static final String APP_VERSION = "0.15";
+    private static final String APP_VERSION = "0.16";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -133,6 +135,8 @@ public class MainActivity extends Activity {
         touchToTx = prefs.getBoolean("touchToTx", false);
         wifiOnlyTv = prefs.getBoolean("wifiOnlyTv", false);
         touchSend = prefs.getBoolean("touchSend", false);
+        themeMode = prefs.getInt("tema", 0);
+        if (themeMode < 0 || themeMode > 2) themeMode = 0;
         maxWidth = qualityMode == 0 ? 960 : qualityMode == 2 ? 1280 : 1152;
         applyTheme();
         homeView = buildUi();
@@ -170,8 +174,9 @@ public class MainActivity extends Activity {
     }
 
     private void applyTheme() {
-        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+        boolean systemDark = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        dark = themeMode == 2 || (themeMode == 0 && systemDark);
         bg = dark ? Color.BLACK : Color.WHITE;
         fg = dark ? Color.WHITE : Color.BLACK;
         muted = dark ? Color.rgb(170, 170, 170) : Color.rgb(100, 100, 100);
@@ -494,37 +499,79 @@ public class MainActivity extends Activity {
         statsView.setGravity(Gravity.CENTER);
         root.addView(statsView);
 
-        TextView diagBtn = pill("Copiar diagnóstico", false);
-        diagBtn.setTextSize(14);
-        root.addView(diagBtn, lp(-1, -2, 12, 0));
-        diagBtn.setOnClickListener(v -> {
-            String d = "Nexo v0.15\ninterfaces:\n" + Net.describe()
-                    + "\n" + Aoa.describe(this)
-                    + "\n---\n" + Net.diagTail();
-            android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                    getSystemService(Context.CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("nexo", d));
-            Toast.makeText(this, "Diagnóstico copiado. Cola aqui no chat pra Banguela ver.",
-                    Toast.LENGTH_LONG).show();
-        });
+        // Tema igual ao Frogg: Sistema / Claro / Escuro, escolha salva.
+        TextView themeTitle = text("Tema", 16, fg, true);
+        themeTitle.setPadding(0, dp(18), 0, dp(10));
+        root.addView(themeTitle, lp(-1, -2, 0, 0));
+        LinearLayout themeRow = new LinearLayout(this);
+        themeRow.setOrientation(LinearLayout.HORIZONTAL);
+        themeSystem = pill("Sistema", false);
+        themeLight = pill("Claro", false);
+        themeDark = pill("Escuro", false);
+        for (TextView c : new TextView[]{themeSystem, themeLight, themeDark}) {
+            c.setTextSize(14); c.setPadding(dp(6), dp(14), dp(6), dp(14));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1f);
+            cp.setMargins(dp(3), 0, dp(3), 0); themeRow.addView(c, cp);
+        }
+        root.addView(themeRow, lp(-1, -2, 0, 0));
+        TextView themeHelp = text("Sistema segue o modo do celular. Claro e Escuro forçam o visual "
+                + "do Nexo.", 13, muted, false);
+        themeHelp.setPadding(0, dp(10), 0, 0);
+        root.addView(themeHelp, lp(-1, -2, 0, 0));
+        themeSystem.setOnClickListener(v -> setThemeMode(0));
+        themeLight.setOnClickListener(v -> setThemeMode(1));
+        themeDark.setOnClickListener(v -> setThemeMode(2));
+        refreshThemeChips();
+
+        // Assinatura e, embaixo dela, Buscar atualizações (igual ao Frogg).
+        TextView credit = text("Nexo v" + APP_VERSION + " · By @thianmatos", 13, muted, false);
+        credit.setGravity(Gravity.CENTER);
+        root.addView(credit, lp(-1, -2, 22, 0));
 
         updateBtn = pill("Buscar atualizações", false);
-        updateBtn.setTextSize(14);
-        root.addView(updateBtn, lp(-1, -2, 12, 0));
+        updateBtn.setTextSize(16);
+        root.addView(updateBtn, lp(-1, -2, 14, 0));
         updateBtn.setOnClickListener(v -> checkForUpdate());
-
-        TextView ver = pill("Nexo v0.15", false);
-        ver.setTextSize(13);
-        LinearLayout.LayoutParams vp = lp(-2, -2, 18, 0);
-        vp.gravity = Gravity.CENTER_HORIZONTAL;
-        root.addView(ver, vp);
-
-        TextView credit = text("By @thianmatos", 13, muted, false);
-        credit.setGravity(Gravity.CENTER);
-        root.addView(credit, lp(-2, -2, 10, 0));
         return scroll;
     }
 
+
+    private void refreshThemeChips() {
+        if (themeSystem == null) return;
+        styleChip(themeSystem, themeMode == 0);
+        styleChip(themeLight, themeMode == 1);
+        styleChip(themeDark, themeMode == 2);
+    }
+
+    private void setThemeMode(int mode) {
+        if (mode == themeMode) { refreshThemeChips(); return; }
+        themeMode = mode;
+        getSharedPreferences("nexo", MODE_PRIVATE).edit().putInt("tema", mode).apply();
+        Net.diag("ajuste: tema = " + mode + " (0 sistema, 1 claro, 2 escuro)");
+        rebuildHome();
+    }
+
+    /** Reconstrói só a tela inicial com o tema novo, mantendo modo,
+     *  IP digitado e o que estiver por cima (recebendo, janelas). */
+    private void rebuildHome() {
+        if (rootFrame == null || homeView == null) return;
+        String ip = ipField != null ? ipField.getText().toString() : "";
+        boolean tx = transmitMode;
+        applyTheme();
+        View fresh = buildUi();
+        int idx = rootFrame.indexOfChild(homeView);
+        if (idx < 0) idx = 0;
+        rootFrame.removeView(homeView);
+        homeView = fresh;
+        rootFrame.addView(homeView, idx);
+        if (ipField != null) ipField.setText(ip);
+        setMode(tx);
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (themeMode == 0) rebuildHome();
+    }
 
     /** Janela unica da primeira abertura: explica o que o Nexo faz e
      *  tudo que ele pede, antes de qualquer permissao ser solicitada.
@@ -1394,7 +1441,7 @@ public class MainActivity extends Activity {
     private void receiverLoop(final int gen) {
         try { android.os.Process.setThreadPriority(-8); } catch (Exception ignored) {} // URGENT_DISPLAY
         Net.lastDiag = "";
-        Net.diag("Nexo v0.15 receptor (tablet = acessorio do cabo)");
+        Net.diag("Nexo v0.16 receptor (tablet = acessorio do cabo)");
         Net.diag("interfaces:\n" + Net.describe());
         Net.diag(Aoa.describe(this));
         // Caminho principal: cabo AOA. O celular (host) coloca este
