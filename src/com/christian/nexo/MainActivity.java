@@ -55,7 +55,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Locale;
 
-/** Nexo v0.21: espelha a tela do celular pro tablet pelo cabo USB
+/** Nexo v0.22: espelha a tela do celular pro tablet pelo cabo USB
  *  (vinculo USB = rede direta), H.264 por hardware, sem buffer.
  *  Visual no exato estilo do Frogg: preto e branco, pilulas, mascote. */
 public class MainActivity extends Activity {
@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
     private boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.21";
+    private static final String APP_VERSION = "0.22";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -293,10 +293,12 @@ public class MainActivity extends Activity {
     }
 
     /** Setinha desenhada (icone de verdade, nao caractere de texto):
-     *  dois tracos arredondados pequenos, no cinza dos textos de apoio.
-     *  Gira 180 graus ao expandir. Area de toque continua 34dp. */
+     *  dois tracos arredondados bem pequenos, no cinza dos textos de
+     *  apoio, do tamanho da setinha de notificacao. Gira 180 graus ao
+     *  expandir. A linha inteira e tocavel, nao so o icone. */
     private View chevronIcon() {
         final int color = muted;
+        final float density = getResources().getDisplayMetrics().density;
         View icon = new View(this) {
             private final android.graphics.Paint paint = new android.graphics.Paint(
                     android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -305,11 +307,11 @@ public class MainActivity extends Activity {
                 super.onDraw(canvas);
                 float cx = getWidth() / 2f;
                 float cy = getHeight() / 2f;
-                float halfW = dp(6);   // icone pequeno: 12dp de largura
-                float halfH = dp(4);
+                float halfW = density * 4f;    // icone pequeno: 8dp de largura
+                float halfH = density * 2.5f;  // 5dp de altura
                 paint.setColor(color);
                 paint.setStyle(android.graphics.Paint.Style.STROKE);
-                paint.setStrokeWidth(dp(2));
+                paint.setStrokeWidth(density * 1.6f);
                 paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
                 paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
                 path.reset();
@@ -351,9 +353,24 @@ public class MainActivity extends Activity {
         body.requestLayout();
     }
 
-    /** Texto explicativo grande recolhido, igual notificacao: comeca
-     *  recolhido em 2 linhas com reticencias, setinha desenhada do lado.
-     *  Tocar expande o texto inteiro; tocar de novo recolhe. A altura e
+    /** O texto inteiro passa de 2 linhas nessa largura? Mede com o
+     *  mesmo pincel/fonte do TextView, sem depender do layout atual. */
+    private boolean helpNeedsCollapse(TextView body, String full, int availWidthPx) {
+        if (availWidthPx <= 0) return true;
+        android.text.StaticLayout measured = android.text.StaticLayout.Builder
+                .obtain(full, 0, full.length(), body.getPaint(), availWidthPx)
+                .setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(0f, 1.0f)
+                .setIncludePad(true)
+                .build();
+        return measured.getLineCount() > 2;
+    }
+
+    /** Texto explicativo recolhido, igual notificacao: se o texto
+     *  inteiro nao couber em 2 linhas na largura atual, comeca
+     *  recolhido com reticencias e setinha pequena do lado; tocar
+     *  expande, tocar de novo recolhe. Se couber inteiro (tela
+     *  grande), mostra tudo e nenhuma setinha aparece. A altura e
      *  sempre a do texto medido (fitCollapsibleHeight), nunca a que o
      *  maxLines sozinho devolve, que cortava meia linha no A06. */
     private View collapsibleHelp(final String full, int sp) {
@@ -378,25 +395,57 @@ public class MainActivity extends Activity {
         row.addView(body, bp);
 
         final View chev = chevronIcon();
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(28), dp(28));
         row.addView(chev, cp);
 
-        // Largura mudou (girar, tema, fonte): remede com a nova largura.
+        final boolean[] expanded = {false};
+        final boolean[] needsCollapse = {true};
+
+        // Pre-decide pela largura da tela menos os respiros conhecidos
+        // (raiz 24dp + ilha 18dp de cada lado), pra setinha nao piscar
+        // nem empurrar o texto no primeiro desenho. O layout real
+        // confirma/corrige logo abaixo, inclusive ao girar a tela.
+        int estimated = getResources().getDisplayMetrics().widthPixels - dp(84);
+        needsCollapse[0] = helpNeedsCollapse(body, full, estimated);
+        chev.setVisibility(needsCollapse[0] ? View.VISIBLE : View.GONE);
+        row.setFocusable(needsCollapse[0]);
+        row.setClickable(needsCollapse[0]);
+        row.setContentDescription(needsCollapse[0] ? "Mostrar texto todo" : null);
+
+        // Largura mudou (girar, tema, fonte, tela grande): remede se o
+        // texto ainda precisa recolher. A largura de referencia e a
+        // do texto sem a setinha, pra decisao nao oscilar: se cabe
+        // inteiro sem setinha, ela some e o texto fica todo visivel.
         final int[] lastWidth = {0};
         body.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
             int w = r - l;
-            if (w > 0 && w != lastWidth[0]) {
-                lastWidth[0] = w;
-                fitCollapsibleHeight(body);
+            if (w <= 0 || w == lastWidth[0]) return;
+            lastWidth[0] = w;
+            int fullWidth = w + (chev.getVisibility() == View.VISIBLE ? dp(32) : 0);
+            boolean needs = helpNeedsCollapse(body, full, fullWidth);
+            if (needs != needsCollapse[0]) {
+                needsCollapse[0] = needs;
+                if (!needs && expanded[0]) {
+                    expanded[0] = false;
+                    chev.setRotation(0f);
+                    body.setMaxLines(2);
+                    body.setEllipsize(TextUtils.TruncateAt.END);
+                }
+                chev.setVisibility(needs ? View.VISIBLE : View.GONE);
+                row.setFocusable(needs);
+                row.setClickable(needs);
+                row.setContentDescription(needs
+                        ? (expanded[0] ? "Recolher texto" : "Mostrar texto todo") : null);
+                android.view.ViewGroup.LayoutParams lp = body.getLayoutParams();
+                if (lp != null) lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+                row.requestLayout();
             }
+            fitCollapsibleHeight(body);
         });
         fitCollapsibleHeight(body);
 
-        final boolean[] expanded = {false};
-        row.setFocusable(true);
-        row.setClickable(true);
-        row.setContentDescription("Mostrar texto todo");
         row.setOnClickListener(v -> {
+            if (!needsCollapse[0]) return;
             expanded[0] = !expanded[0];
             if (expanded[0]) {
                 body.setEllipsize(null);
@@ -652,9 +701,14 @@ public class MainActivity extends Activity {
         root.addView(statsView);
 
         // Tema igual ao Frogg: Sistema / Claro / Escuro, escolha salva.
+        // Ilha cinza igual ao painel principal (Transmitir/Receber).
+        LinearLayout themeBox = new LinearLayout(this);
+        themeBox.setOrientation(LinearLayout.VERTICAL);
+        themeBox.setBackground(rounded(cardBg, 24));
+        themeBox.setPadding(dp(18), dp(16), dp(18), dp(16));
         TextView themeTitle = text("Tema", 16, fg, true);
-        themeTitle.setPadding(0, dp(18), 0, dp(10));
-        root.addView(themeTitle, lp(-1, -2, 0, 0));
+        themeTitle.setPadding(0, 0, 0, dp(10));
+        themeBox.addView(themeTitle);
         LinearLayout themeRow = new LinearLayout(this);
         themeRow.setOrientation(LinearLayout.HORIZONTAL);
         themeSystem = pill("Sistema", false);
@@ -665,11 +719,12 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1f);
             cp.setMargins(dp(3), 0, dp(3), 0); themeRow.addView(c, cp);
         }
-        root.addView(themeRow, lp(-1, -2, 0, 0));
+        themeBox.addView(themeRow);
         View themeHelp = collapsibleHelp("Sistema segue o modo do celular. Claro e Escuro forçam o visual "
                 + "do Nexo.", 13);
         themeHelp.setPadding(0, dp(10), 0, 0);
-        root.addView(themeHelp, lp(-1, -2, 0, 0));
+        themeBox.addView(themeHelp);
+        root.addView(themeBox, lp(-1, -2, 6, 0));
         themeSystem.setOnClickListener(v -> setThemeMode(0));
         themeLight.setOnClickListener(v -> setThemeMode(1));
         themeDark.setOnClickListener(v -> setThemeMode(2));
