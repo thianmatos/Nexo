@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.christian.nexo" android:versionCode="16" android:versionName="0.16">
+    package="com.christian.nexo" android:versionCode="17" android:versionName="0.17">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
@@ -44,5 +45,8 @@
             <meta-data android:name="android.accessibilityservice"
                 android:resource="@xml/touch_service"/>
         </service>
+        <provider android:name=".UpdateFileProvider"
+            android:authorities="com.christian.nexo.updatefiles"
+            android:exported="true" android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -4,7 +4,9 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -28,6 +30,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -35,6 +38,9 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -48,7 +54,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Locale;
 
-/** Nexo v0.16: espelha a tela do celular pro tablet pelo cabo USB
+/** Nexo v0.17: espelha a tela do celular pro tablet pelo cabo USB
  *  (vinculo USB = rede direta), H.264 por hardware, sem buffer.
  *  Visual no exato estilo do Frogg: preto e branco, pilulas, mascote. */
 public class MainActivity extends Activity {
@@ -75,7 +81,10 @@ public class MainActivity extends Activity {
     private TextView updateBtn;
     private TextView themeSystem, themeLight, themeDark;
     private boolean checkingUpdate = false;
-    private static final String APP_VERSION = "0.16";
+    private boolean downloadingUpdate = false;
+    private boolean awaitingInstallPermission = false;
+    private File pendingUpdateFile;
+    private static final String APP_VERSION = "0.17";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -160,6 +169,21 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleAccessoryIntent(intent);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // Depois de instalar (ou cancelar), revalida o APK pendente:
+        // se ja estamos na versao dele ou acima, apaga e nunca mais
+        // oferece a mesma atualizacao (anti-loop do NV-CAT).
+        refreshUpdateButton();
+        if (awaitingInstallPermission) {
+            awaitingInstallPermission = false;
+            if (canInstallPackages() && pendingDownloadedApk() != null)
+                launchUpdateInstaller();
+            else if (pendingDownloadedApk() != null)
+                Toast.makeText(this, "Atualização baixada. Toque em Instalar atualização quando permitir.", Toast.LENGTH_LONG).show();
+        }
     }
 
     /** O celular (host) colocou este aparelho em modo acessório: somos o
@@ -531,7 +555,8 @@ public class MainActivity extends Activity {
         updateBtn = pill("Buscar atualizações", false);
         updateBtn.setTextSize(16);
         root.addView(updateBtn, lp(-1, -2, 14, 0));
-        updateBtn.setOnClickListener(v -> checkForUpdate());
+        updateBtn.setOnClickListener(v -> onUpdateButtonPressed());
+        refreshUpdateButton();
         return scroll;
     }
 
@@ -622,8 +647,7 @@ public class MainActivity extends Activity {
                 + "o jogo aberto, mostrar o aviso de bateria baixa e permitir parar pela "
                 + "notificação.\n\n"
                 + "• Internet e Wi-Fi local: pra encontrar o receptor no modo TV/reserva, "
-                + "receber pelo Wi-Fi e, só quando você tocar em “Buscar atualizações”, "
-                + "consultar a página oficial do Nexo no GitHub. Pelo cabo, a imagem não "
+                + "receber pelo Wi-Fi e, só quando você tocar em “Buscar atualizações” e confirmar, baixar a atualização dentro do próprio app e pedir permissão para instalá-la, consultando a página oficial do Nexo no GitHub. Pelo cabo, a imagem não "
                 + "passa pela internet.\n\n"
                 + "• Manter o aparelho acordado: pra tela grande não apagar no meio da sessão.\n\n"
                 + "OPCIONAIS, DESLIGADOS ATÉ VOCÊ LIGAR\n\n"
@@ -681,6 +705,218 @@ public class MainActivity extends Activity {
         handler.postDelayed(() -> {
             if (!checkingUpdate) setUpdateButton("Buscar atualizações", true);
         }, 7000);
+    }
+
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("nexo", MODE_PRIVATE);
+    }
+    private long currentVersionCode() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) { return 17; }
+    }
+    private java.util.Set<String> signatureDigests(PackageInfo pi) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            Signature[] sigs;
+            if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null)
+                sigs = pi.signingInfo.getApkContentsSigners();
+            else sigs = pi.signatures;
+            if (sigs != null) for (Signature sig : sigs) {
+                byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(sig.toByteArray());
+                StringBuilder h = new StringBuilder();
+                for (byte b : d) h.append(String.format(Locale.US, "%02x", b));
+                out.add(h.toString());
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+    /** Anti-loop NV-CAT: so aceita APK do mesmo pacote, assinado com
+     *  a mesma chave, versionCode MAIOR que o instalado e versao
+     *  maior que a atual. Mesmo/velho nunca e oferecido de novo. */
+    private String validateUpdateApk(File f) {
+        try {
+            if (f == null || !f.exists() || f.length() == 0) return "arquivo vazio";
+            int flags = Build.VERSION.SDK_INT >= 28
+                    ? PackageManager.GET_SIGNING_CERTIFICATES
+                    : PackageManager.GET_SIGNATURES;
+            PackageInfo cand = getPackageManager().getPackageArchiveInfo(f.getAbsolutePath(), flags);
+            if (cand == null) return "APK inválido";
+            if (!getPackageName().equals(cand.packageName)) return "pacote diferente";
+            long candCode = Build.VERSION.SDK_INT >= 28 ? cand.getLongVersionCode() : cand.versionCode;
+            if (candCode <= currentVersionCode()) return "versão igual ou anterior";
+            if (cand.versionName == null || compareVersions(cand.versionName, APP_VERSION) <= 0)
+                return "versão igual ou anterior";
+            PackageInfo cur = getPackageManager().getPackageInfo(getPackageName(), flags);
+            java.util.Set<String> a = signatureDigests(cur), b = signatureDigests(cand);
+            if (a.isEmpty() || b.isEmpty() || !a.equals(b)) return "assinatura diferente";
+            return null;
+        } catch (Exception e) { return "não deu pra conferir o APK"; }
+    }
+    private void clearPendingUpdate(boolean deleteFile) {
+        String name = prefs().getString("update_pending_name", "");
+        if (deleteFile && !name.isEmpty()) {
+            try { new File(new File(getCacheDir(), "updates"), name).delete(); } catch (Exception ignored) {}
+        }
+        prefs().edit().remove("update_pending_version").remove("update_pending_name")
+                .remove("update_pending_url").apply();
+        pendingUpdateFile = null;
+    }
+    private File pendingDownloadedApk() {
+        String name = prefs().getString("update_pending_name", "");
+        if (name.isEmpty() || name.contains("/") || name.contains("..")) return null;
+        File f = new File(new File(getCacheDir(), "updates"), name);
+        String err = validateUpdateApk(f);
+        if (err != null) {
+            Net.diag("atualizacao: pendente descartado (" + err + ")");
+            clearPendingUpdate(true);
+            return null;
+        }
+        pendingUpdateFile = f;
+        return f;
+    }
+    private void refreshUpdateButton() {
+        if (updateBtn == null || checkingUpdate || downloadingUpdate) return;
+        setUpdateButton(pendingDownloadedApk() != null
+                ? "Instalar atualização" : "Buscar atualizações", true);
+    }
+    private void onUpdateButtonPressed() {
+        if (checkingUpdate || downloadingUpdate) return;
+        if (pendingDownloadedApk() != null) {
+            if (canInstallPackages()) launchUpdateInstaller();
+            else requestInstallPermission();
+            return;
+        }
+        checkForUpdate();
+    }
+    private boolean canInstallPackages() {
+        if (Build.VERSION.SDK_INT < 26) return true;
+        try { return getPackageManager().canRequestPackageInstalls(); }
+        catch (Exception e) { return false; }
+    }
+    private void requestInstallPermission() {
+        awaitingInstallPermission = true;
+        try {
+            Toast.makeText(this, "Permita instalar apps pelo Nexo para concluir a atualização dentro do app.", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            awaitingInstallPermission = false;
+            Toast.makeText(this, "Não deu pra abrir a permissão de instalação. A atualização continua baixada no botão abaixo.", Toast.LENGTH_LONG).show();
+        }
+    }
+    private void launchUpdateInstaller() {
+        File f = pendingDownloadedApk();
+        if (f == null) { refreshUpdateButton(); return; }
+        try {
+            Uri uri = new Uri.Builder().scheme("content")
+                    .authority(getPackageName() + ".updatefiles")
+                    .appendPath(f.getName()).build();
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+            // Mantem pendente: cancelar nao obriga baixar de novo.
+            // Se instalar, onResume revalida e apaga (anti-loop).
+        } catch (Exception e) {
+            Net.diag("atualizacao: instalador falhou " + e);
+            Toast.makeText(this, "Não deu pra abrir o instalador. Toque em Instalar atualização pra tentar de novo.", Toast.LENGTH_LONG).show();
+        }
+    }
+    /** Download DENTRO do app, com progresso, sem sair pra site. */
+    private void startUpdateDownload(String ver, long expectedSize, String url, String assetName) {
+        if (downloadingUpdate) return;
+        if (url == null || !url.startsWith("https://")) {
+            Toast.makeText(this, "A atualização foi encontrada, mas sem download oficial seguro.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        downloadingUpdate = true;
+        setUpdateButton("Baixando atualização…", false);
+        final String name = "Nexo.v" + ver + ".apk";
+        final FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(dark ? Color.argb(220,0,0,0) : Color.argb(220,255,255,255));
+        overlay.setClickable(true);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(cardBg, 28));
+        card.setPadding(dp(22), dp(20), dp(22), dp(20));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-1,-2);
+        cp.gravity = Gravity.CENTER; cp.setMargins(dp(22),dp(24),dp(22),dp(24));
+        overlay.addView(card, cp);
+        ImageView mascot = new ImageView(this);
+        mascot.setImageResource(dark ? R.drawable.mascote_escuro : R.drawable.mascote_claro);
+        mascot.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(92),dp(92));
+        mp.gravity = Gravity.CENTER_HORIZONTAL; card.addView(mascot, mp);
+        TextView title = text("Baixando atualização…", 22, fg, true);
+        title.setGravity(Gravity.CENTER); title.setPadding(0,dp(10),0,dp(6)); card.addView(title);
+        final TextView pct = text("0%", 30, fg, true); pct.setGravity(Gravity.CENTER); card.addView(pct);
+        final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100); card.addView(bar, lp(-1,-2,14,0));
+        TextView note = text("Baixando dentro do Nexo, sem sair pra site nenhum. Depois o Android confirma a instalação por cima, sem desinstalar.", 14, muted, false);
+        note.setGravity(Gravity.CENTER); note.setPadding(dp(6),dp(14),dp(6),0); card.addView(note);
+        rootFrame.addView(overlay, new FrameLayout.LayoutParams(-1,-1));
+        new Thread(() -> {
+            File tmp = null;
+            try {
+                File dir = new File(getCacheDir(), "updates");
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("sem espaço de cache");
+                tmp = new File(dir, name + ".part");
+                File out = new File(dir, name);
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(15000); c.setReadTimeout(30000);
+                c.setInstanceFollowRedirects(true);
+                c.setRequestProperty("User-Agent", "Nexo/" + APP_VERSION + " (Android)");
+                if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
+                long total = c.getContentLengthLong();
+                if (total <= 0) total = expectedSize;
+                long done = 0; int last = -1;
+                try (InputStream in = c.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = in.read(buf)) > 0) {
+                        fos.write(buf,0,n); done += n;
+                        final int pc = total > 0 ? (int)Math.min(100, done*100/total) : -1;
+                        final long d = done;
+                        if (pc != last) { last = pc; handler.post(() -> {
+                            if (pc >= 0) { pct.setText(pc + "%"); bar.setProgress(pc); }
+                            else pct.setText(formatSize(d));
+                        }); }
+                    }
+                }
+                if (total > 0 && done != total) throw new Exception("download incompleto");
+                if (expectedSize > 0 && done != expectedSize) throw new Exception("tamanho diferente do oficial");
+                String err = validateUpdateApk(tmp);
+                if (err != null) throw new Exception(err);
+                if (out.exists() && !out.delete()) throw new Exception("não deu pra substituir o arquivo");
+                if (!tmp.renameTo(out)) throw new Exception("não deu pra guardar o APK");
+                tmp = null;
+                prefs().edit().putString("update_pending_version", ver)
+                        .putString("update_pending_name", name)
+                        .putString("update_pending_url", url)
+                        .remove("update_dismissed_version").apply();
+                pendingUpdateFile = out;
+                Net.diag("atualizacao: v" + ver + " baixada e conferida dentro do app");
+                handler.post(() -> {
+                    downloadingUpdate = false;
+                    rootFrame.removeView(overlay);
+                    refreshUpdateButton();
+                    if (canInstallPackages()) launchUpdateInstaller();
+                    else requestInstallPermission();
+                });
+            } catch (Exception e) {
+                if (tmp != null) try { tmp.delete(); } catch (Exception ignored) {}
+                Net.diag("atualizacao: download falhou " + e);
+                handler.post(() -> {
+                    downloadingUpdate = false;
+                    rootFrame.removeView(overlay);
+                    refreshUpdateButton();
+                    Toast.makeText(this, "Não deu pra baixar a atualização (" + e.getMessage() + "). Confira a internet e tente de novo pelo botão abaixo.", Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "nexo-update-download").start();
     }
 
     /** Busca manual, igual ao Frogg: botao mostra que esta procurando,
@@ -749,10 +985,16 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Não deu pra buscar agora. Confira a internet "
                             + "e tente de novo.", Toast.LENGTH_LONG).show();
                 } else if (compareVersions(fVer, APP_VERSION) > 0) {
-                    Net.diag("atualizacao: v" + fVer + " disponivel");
+                    // Lembrada como "depois": nao vira loop de aviso;
+                    // busca manual (toque da pessoa) mostra de novo.
+                    Net.diag("atualizacao: v" + fVer + " disponivel"
+                            + (fVer.equals(prefs().getString("update_dismissed_version","")) ? " (adiada antes)" : ""));
                     updateButtonResult("Atualização v" + fVer + " disponível");
                     showUpdateDialog(fVer, fSize, fBody, fUrl, fName);
                 } else {
+                    // Igual/velha: limpa pendente e adiada, nunca reoferece.
+                    clearPendingUpdate(true);
+                    prefs().edit().remove("update_dismissed_version").apply();
                     Net.diag("atualizacao: ja esta na versao mais recente");
                     updateButtonResult("Você já está na versão mais recente");
                     Toast.makeText(this, "Você já está na versão mais recente (v"
@@ -833,24 +1075,15 @@ public class MainActivity extends Activity {
         row.addView(later, l1);
         row.addView(now, l2);
         card.addView(row, lp(-1, -2, 20, 0));
-        later.setOnClickListener(v -> rootFrame.removeView(overlay));
+        later.setOnClickListener(v -> {
+            prefs().edit().putString("update_dismissed_version", ver).apply();
+            Net.diag("atualizacao: v" + ver + " adiada pela pessoa");
+            rootFrame.removeView(overlay);
+            refreshUpdateButton();
+        });
         now.setOnClickListener(v -> {
             rootFrame.removeView(overlay);
-            if (url == null || url.isEmpty()) {
-                Toast.makeText(this, "A atualização foi encontrada, mas sem link "
-                        + "de download na página oficial.", Toast.LENGTH_LONG).show();
-                return;
-            }
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                Toast.makeText(this, "Baixando " + (assetName == null || assetName.isEmpty()
-                        ? "a atualização" : assetName)
-                        + ". Instale por cima, sem desinstalar o Nexo.",
-                        Toast.LENGTH_LONG).show();
-            } catch (Exception e) {
-                Toast.makeText(this, "Não deu pra abrir o download agora.",
-                        Toast.LENGTH_LONG).show();
-            }
+            startUpdateDownload(ver, size, url, assetName);
         });
         rootFrame.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
         now.requestFocus();
