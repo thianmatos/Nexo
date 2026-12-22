@@ -90,7 +90,7 @@ public class MainActivity extends Activity {
     private static boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private String APP_VERSION = "0.30";
+    private String APP_VERSION = "0.31";
     // Teto absoluto do APK de atualizacao (o Nexo tem ~1 MB).
     private static final long MAX_UPDATE_BYTES = 5L * 1024 * 1024;
     private static final String UPDATE_API =
