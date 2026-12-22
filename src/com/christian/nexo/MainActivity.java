@@ -55,7 +55,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.Locale;
 
-/** Nexo v0.19: espelha a tela do celular pro tablet pelo cabo USB
+/** Nexo v0.20: espelha a tela do celular pro tablet pelo cabo USB
  *  (vinculo USB = rede direta), H.264 por hardware, sem buffer.
  *  Visual no exato estilo do Frogg: preto e branco, pilulas, mascote. */
 public class MainActivity extends Activity {
@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
     private boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.19";
+    private static final String APP_VERSION = "0.20";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -292,32 +292,70 @@ public class MainActivity extends Activity {
         chip.setTextColor(selected ? chipSelFg : fg);
     }
 
-    /** Texto explicativo grande recolhido, igual notificacao: mostra o
-     *  comeco (2 linhas) com uma setinha do lado; tocar na setinha ou no
-     *  texto expande pra mostrar tudo, tocar de novo recolhe. */
-    private View collapsibleHelp(String full, int sp) {
-        LinearLayout row = new LinearLayout(this);
+    /** Texto explicativo grande recolhido, igual notificacao: comeca
+     *  recolhido em 2 linhas, com setinha pra baixo do lado. Tocar expande
+     *  o texto inteiro sem cortar a ultima linha; tocar de novo recolhe.
+     *  Nao depende so de maxLines: troca tambem o texto exibido e forca
+     *  nova medicao da linha e do pai (no A06 a altura antiga ficava
+     *  presa e a ultima linha aparecia cortada/sobreposta). */
+    private View collapsibleHelp(final String full, int sp) {
+        final LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.TOP);
-        final TextView body = text(full, sp, muted, false);
+        row.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        row.setPadding(0, dp(2), 0, dp(2));
+
+        // Previa curta de verdade: no maximo as 2 primeiras linhas logicas
+        // ou ~110 caracteres, sempre com reticencias se houver mais texto.
+        String preview = full;
+        int firstBreak = full.indexOf('\n');
+        int secondBreak = firstBreak >= 0 ? full.indexOf('\n', firstBreak + 1) : -1;
+        if (secondBreak > 0) preview = full.substring(0, secondBreak) + " \u2026";
+        else if (full.length() > 110) preview = full.substring(0, 110).trim() + " \u2026";
+        final String collapsedText = preview;
+
+        final TextView body = text(collapsedText, sp, muted, false);
+        body.setSingleLine(false);
         body.setMaxLines(2);
         body.setEllipsize(TextUtils.TruncateAt.END);
+        body.setIncludeFontPadding(true);
+        body.setLineSpacing(0f, 1.08f);
+        body.setGravity(Gravity.TOP | Gravity.START);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1f);
+        bp.setMargins(0, 0, dp(4), 0);
         row.addView(body, bp);
-        final TextView chev = text("\u2304", 20, muted, true);
+
+        final TextView chev = text("\u2228", 18, muted, true); // setinha pra baixo
         chev.setGravity(Gravity.CENTER);
-        chev.setPadding(dp(10), 0, dp(2), 0);
+        chev.setIncludeFontPadding(true);
         chev.setContentDescription("Mostrar texto todo");
-        row.addView(chev, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        row.addView(chev, cp);
+
         final boolean[] expanded = {false};
         row.setFocusable(true);
         row.setClickable(true);
         row.setOnClickListener(v -> {
             expanded[0] = !expanded[0];
-            body.setMaxLines(expanded[0] ? Integer.MAX_VALUE : 2);
-            body.setEllipsize(expanded[0] ? null : TextUtils.TruncateAt.END);
-            chev.animate().rotation(expanded[0] ? 180f : 0f).setDuration(180).start();
-            chev.setContentDescription(expanded[0] ? "Recolher texto" : "Mostrar texto todo");
+            if (expanded[0]) {
+                body.setEllipsize(null);
+                body.setMaxLines(Integer.MAX_VALUE);
+                body.setText(full);
+                chev.setText("\u2227"); // setinha pra cima
+                chev.setContentDescription("Recolher texto");
+            } else {
+                body.setText(collapsedText);
+                body.setMaxLines(2);
+                body.setEllipsize(TextUtils.TruncateAt.END);
+                chev.setText("\u2228");
+                chev.setContentDescription("Mostrar texto todo");
+            }
+            // Forca remedicao completa: sem isso o pai mantem a altura
+            // antiga e corta/sobrepoe a ultima linha expandida.
+            body.requestLayout();
+            row.requestLayout();
+            if (row.getParent() instanceof View) ((View) row.getParent()).requestLayout();
+            row.invalidate();
         });
         return row;
     }
