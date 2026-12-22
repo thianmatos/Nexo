@@ -82,10 +82,13 @@ public class MainActivity extends Activity {
     private TextView updateBtn;
     private TextView themeSystem, themeLight, themeDark;
     private boolean checkingUpdate = false;
-    private boolean downloadingUpdate = false;
+    // static: recriar a Activity nao pode liberar um 2o download em paralelo.
+    private static boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.24";
+    private static final String APP_VERSION = "0.25";
+    // Teto absoluto do APK de atualizacao (o Nexo tem ~1 MB).
+    private static final long MAX_UPDATE_BYTES = 5L * 1024 * 1024;
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -136,6 +139,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Net.initDiag(this);
+        cleanupUpdateCache();
         aspectMode = getSharedPreferences("nexo", MODE_PRIVATE).getInt("aspect", 1);
         qualityMode = getSharedPreferences("nexo", MODE_PRIVATE).getInt("quality", 1);
         fpsTarget = getSharedPreferences("nexo", MODE_PRIVATE).getInt("fps", 30);
@@ -959,6 +963,26 @@ public class MainActivity extends Activity {
             return null;
         } catch (Exception e) { return "não deu pra conferir o APK"; }
     }
+    /** Na abertura: apaga .part e qualquer arquivo de atualizacao que
+     *  nao seja o pendente valido, e abandona sessoes velhas do
+     *  PackageInstaller. Nada de atualizacao pode acumular no aparelho. */
+    private void cleanupUpdateCache() {
+        new Thread(() -> {
+            try {
+                UpdateInstaller.abandonOwnSessions(this);
+                File dir = new File(getCacheDir(), "updates");
+                File[] files = dir.listFiles();
+                if (files == null) return;
+                String pending = prefs().getString("update_pending_name", "");
+                for (File f : files) {
+                    if (!f.isFile()) continue;
+                    if (f.getName().endsWith(".part") || !f.getName().equals(pending)) {
+                        if (f.delete()) Net.diag("atualizacao: limpeza apagou " + f.getName());
+                    }
+                }
+            } catch (Exception ignored) {}
+        }, "nexo-update-cleanup").start();
+    }
     private void clearPendingUpdate(boolean deleteFile) {
         String name = prefs().getString("update_pending_name", "");
         if (deleteFile && !name.isEmpty()) {
@@ -1024,6 +1048,14 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "A atualização foi encontrada, mas sem download oficial seguro.", Toast.LENGTH_LONG).show();
             return;
         }
+        // Teto duro: nunca baixar mais que o tamanho oficial, nem
+        // mais que 5 MB em hipotese nenhuma.
+        final long cap = expectedSize > 0
+                ? Math.min(expectedSize, MAX_UPDATE_BYTES) : MAX_UPDATE_BYTES;
+        if (expectedSize > MAX_UPDATE_BYTES) {
+            Toast.makeText(this, "A atualização anunciada é maior que o tamanho esperado do Nexo e foi recusada por segurança.", Toast.LENGTH_LONG).show();
+            return;
+        }
         downloadingUpdate = true;
         setUpdateButton("Baixando atualização…", false);
         final String name = "Nexo.v" + ver + ".apk";
@@ -1063,11 +1095,16 @@ public class MainActivity extends Activity {
                 c.setRequestProperty("User-Agent", "Nexo/" + APP_VERSION + " (Android)");
                 if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
                 long total = c.getContentLengthLong();
+                if (total > cap) throw new Exception("download maior que o oficial");
                 if (total <= 0) total = expectedSize;
                 long done = 0; int last = -1;
                 try (InputStream in = c.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
                     byte[] buf = new byte[65536]; int n;
                     while ((n = in.read(buf)) > 0) {
+                        // Aborta DURANTE o download se passar do teto:
+                        // o .part e apagado no catch, nada acumula.
+                        if (done + n > cap)
+                            throw new Exception("download maior que o oficial (interrompido por segurança)");
                         fos.write(buf,0,n); done += n;
                         final int pc = total > 0 ? (int)Math.min(100, done*100/total) : -1;
                         final long d = done;
