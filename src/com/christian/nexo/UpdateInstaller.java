@@ -20,8 +20,51 @@ import java.io.OutputStream;
 public final class UpdateInstaller {
     private UpdateInstaller() {}
 
+    // Anti-loop: uma instalacao por vez, e nunca outra tentativa a
+    // menos de 60s da anterior (timestamp salvo, vale mesmo se o
+    // processo morrer no meio). Cada tentativa cria uma sessao do
+    // PackageInstaller com uma copia do APK; repeticoes sem trava
+    // acumulam copias e enchem o aparelho.
+    private static final Object LOCK = new Object();
+    private static boolean installing = false;
+    private static final long MIN_INTERVAL_MS = 60000;
+
+    static void abandonOwnSessions(Context ctx) {
+        try {
+            PackageInstaller pi = ctx.getApplicationContext()
+                    .getPackageManager().getPackageInstaller();
+            for (PackageInstaller.SessionInfo si : pi.getMySessions())
+                pi.abandonSession(si.getSessionId());
+        } catch (Exception ignored) {}
+    }
+
+    static void clearInstalling() {
+        synchronized (LOCK) { installing = false; }
+    }
+
+    private static void toast(final Context app, final String msg) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+            @Override public void run() {
+                Toast.makeText(app, msg, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
     public static void install(final Context ctx, final File apk) {
         final Context app = ctx.getApplicationContext();
+        synchronized (LOCK) {
+            long now = System.currentTimeMillis();
+            long last = app.getSharedPreferences("nexo", Context.MODE_PRIVATE)
+                    .getLong("update_install_last_attempt", 0);
+            if (now - last < MIN_INTERVAL_MS) {
+                toast(app, "A instalação já foi iniciada agora há pouco. "
+                        + "Aguarde um minuto antes de tentar de novo.");
+                return;
+            }
+            installing = true;
+            app.getSharedPreferences("nexo", Context.MODE_PRIVATE).edit()
+                    .putLong("update_install_last_attempt", now).apply();
+        }
         new Thread(new Runnable() {
             @Override public void run() {
                 PackageInstaller.Session session = null;
@@ -30,10 +73,7 @@ public final class UpdateInstaller {
                         throw new Exception("arquivo da atualização não encontrado");
                     PackageInstaller pi = app.getPackageManager().getPackageInstaller();
                     // Limpa sessoes velhas nossas abandonadas.
-                    try {
-                        for (PackageInstaller.SessionInfo s : pi.getMySessions())
-                            pi.abandonSession(s.getSessionId());
-                    } catch (Exception ignored) {}
+                    abandonOwnSessions(app);
                     PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                             PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                     params.setAppPackageName(app.getPackageName());
@@ -55,6 +95,7 @@ public final class UpdateInstaller {
                     session.commit(pending.getIntentSender());
                 } catch (final Exception e) {
                     try { if (session != null) session.abandon(); } catch (Exception ignored) {}
+                    abandonOwnSessions(app);
                     fail(app, "Não foi possível iniciar a instalação (" + e.getMessage()
                             + "). A atualização continua baixada: toque em Instalar atualização pra tentar de novo.");
                 }
@@ -63,6 +104,8 @@ public final class UpdateInstaller {
     }
 
     static void fail(Context ctx, String msg) {
+        clearInstalling();
+        abandonOwnSessions(ctx);
         try {
             ctx.getSharedPreferences("nexo", Context.MODE_PRIVATE).edit()
                     .putString("update_install_error", msg).apply();
@@ -92,6 +135,7 @@ class UpdateInstallReceiver extends BroadcastReceiver {
             return;
         }
         if (status == PackageInstaller.STATUS_SUCCESS) {
+            UpdateInstaller.clearInstalling();
             ctx.getSharedPreferences("nexo", Context.MODE_PRIVATE).edit()
                     .remove("update_pending_version").remove("update_pending_name")
                     .remove("update_pending_url").remove("update_install_error").apply();
