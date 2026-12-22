@@ -86,7 +86,7 @@ public class MainActivity extends Activity {
     private static boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.25";
+    private String APP_VERSION = "0.26";
     // Teto absoluto do APK de atualizacao (o Nexo tem ~1 MB).
     private static final long MAX_UPDATE_BYTES = 5L * 1024 * 1024;
     private static final String UPDATE_API =
@@ -138,6 +138,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        try { APP_VERSION = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception ignored) {}
         Net.initDiag(this);
         cleanupUpdateCache();
         aspectMode = getSharedPreferences("nexo", MODE_PRIVATE).getInt("aspect", 1);
