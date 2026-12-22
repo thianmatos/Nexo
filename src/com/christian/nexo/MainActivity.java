@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
     private boolean downloadingUpdate = false;
     private boolean awaitingInstallPermission = false;
     private File pendingUpdateFile;
-    private static final String APP_VERSION = "0.23";
+    private static final String APP_VERSION = "0.24";
     private static final String UPDATE_API =
             "https://api.github.com/repos/thianmatos/Nexo/releases/latest";
     private TextView fps24, fps30, fps60;
@@ -887,7 +887,7 @@ public class MainActivity extends Activity {
     private void updateButtonResult(String label) {
         setUpdateButton(label, true);
         handler.postDelayed(() -> {
-            if (!checkingUpdate) setUpdateButton("Buscar atualizações", true);
+            if (!checkingUpdate) refreshUpdateButton();
         }, 7000);
     }
 
@@ -1012,22 +1012,10 @@ public class MainActivity extends Activity {
         }
     }
     private void launchUpdateInstaller() {
-        File f = pendingDownloadedApk();
+        java.io.File f = pendingDownloadedApk();
         if (f == null) { refreshUpdateButton(); return; }
-        try {
-            Uri uri = new Uri.Builder().scheme("content")
-                    .authority(getPackageName() + ".updatefiles")
-                    .appendPath(f.getName()).build();
-            Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(uri, "application/vnd.android.package-archive");
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(i);
-            // Mantem pendente: cancelar nao obriga baixar de novo.
-            // Se instalar, onResume revalida e apaga (anti-loop).
-        } catch (Exception e) {
-            Net.diag("atualizacao: instalador falhou " + e);
-            Toast.makeText(this, "Não deu pra abrir o instalador. Toque em Instalar atualização pra tentar de novo.", Toast.LENGTH_LONG).show();
-        }
+        refreshUpdateButton();
+        UpdateInstaller.install(this, f);
     }
     /** Download DENTRO do app, com progresso, sem sair pra site. */
     private void startUpdateDownload(String ver, long expectedSize, String url, String assetName) {
